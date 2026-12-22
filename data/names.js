@@ -1,0 +1,2 @@
+/* Test content, encoded on purpose. If you will take the test, do not decode it. */
+MemoryLab.pools.names = atob('QW1hcmEKWnVyaQpGYXRvdQpJbWFuaQpZdWtpClNha3VyYQpNZWxhdGkKUHJpeWEKQW5pdGEKRGVlcGEKRGV3aQpOYWRpYQpTaGlyaW4KT2xnYQpJbmdyaWQKR3JldGEKRmlvbmEKTHVjaWEKUm9zYQpDYW1pbGEKRW1pbHkKQnJlbmRhClN1c2FuCkxlaWxhbmkKS3dhbWUKVHVuZGUKQ2hpZGkKQWJlYmUKU2lwaG8KS2VuamkKVGFrZXNoaQpNaW5nCkFyanVuClJvaGFuClNhbmpheQpPbWFyCkZhcmlkCkxhcnMKUGllcnJlCkJydW5vClN0ZWZhbgpEaWVnbwpDYXJsb3MKTWF0ZW8KUGFibG8KS2V2aW4KVHlsZXIKTWFyY3VzCkV0aGFuCkphY2s=').split('\n');
