@@ -4,8 +4,8 @@
   globalThis.MemoryLab = globalThis.MemoryLab || {};
   MemoryLab.pools = {};
   MemoryLab.demo = new URLSearchParams(location.search).get('demo') === '1';
-  const files = ['core.js', 'faces.js']
-    .concat(MemoryLab.demo ? ['demo-pools.js'] : ['../data/words.js', '../data/names.js', '../data/faces.js'])
+  const files = ['core.js']
+    .concat(MemoryLab.demo ? ['demo-pools.js', 'demo-faces.js'] : ['../data/words.js', '../data/names.js', '../data/faces.js'])
     .concat('app.js');
   files.forEach(src => {
     const s = document.createElement('script');

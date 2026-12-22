@@ -3,7 +3,7 @@
    if you must, raise PROTOCOL_VERSION too. */
 (function (root) {
   'use strict';
-  const PROTOCOL_VERSION = '1.0';
+  const PROTOCOL_VERSION = '1.1';
   const SEC = 1000, MIN = 60 * SEC, HOUR = 60 * MIN;
 
   const COUNTS = { faces: 10, words: 40, ordered: 20 };
@@ -23,39 +23,74 @@
     nextDayOpens: 5 * SEC, nextDayLate: 120 * SEC, nextDayRecall: 90 * SEC
   };
 
+  // Study time per item. The person picks a pace before the baseline; the retest uses the same one.
+  const PACES = {
+    standard: { face: 12 * SEC, word: 5 * SEC, orderedWord: 10 * SEC },
+    faster: { face: 8 * SEC, word: 3 * SEC, orderedWord: 6 * SEC },
+    fastest: { face: 5 * SEC, word: 2 * SEC, orderedWord: 4 * SEC }
+  };
+  const DEMO_PACES = {
+    standard: { face: SEC, word: SEC, orderedWord: SEC },
+    faster: { face: 800, word: 800, orderedWord: 800 },
+    fastest: { face: 600, word: 600, orderedWord: 600 }
+  };
+  function timesFor(pace, demo) {
+    const paces = demo ? DEMO_PACES : PACES;
+    return Object.assign({}, demo ? DEMO_TIMES : TIMES, paces[pace] || paces.standard);
+  }
+
   /* ---------- timing ---------- */
+
+  // When each item of a study step ends: after its full time, or when Next was pressed.
+  function itemEnds(attempt, step, start, count, each) {
+    const early = (attempt.marks.next || {})[step] || {}, ends = [];
+    for (let i = 0, t = start; i < count; i++) ends.push(t = Math.min(t + each, Math.max(t, early[i] || Infinity)));
+    return ends;
+  }
 
   // Everything follows from the start time plus the moments the person pressed "finished"
   // (marks). Nothing is counted down in memory, so a refresh cannot replay or add time.
   function timeline(attempt, T) {
     const m = attempt.marks;
     const s1 = attempt.startedAt;
-    const s2 = s1 + COUNTS.faces * T.face;
-    const s3 = s2 + COUNTS.words * T.word;
+    const ends = { 1: itemEnds(attempt, 1, s1, COUNTS.faces, T.face) };
+    const s2 = ends[1][COUNTS.faces - 1];
+    ends[2] = itemEnds(attempt, 2, s2, COUNTS.words, T.word);
+    const s3 = ends[2][COUNTS.words - 1];
     const s4 = s3 + T.arithmetic;
     const s5 = Math.min(m.step4End || Infinity, s4 + T.wordRecall);
-    const s6 = s5 + COUNTS.ordered * T.orderedWord;
+    ends[5] = itemEnds(attempt, 5, s5, COUNTS.ordered, T.orderedWord);
+    const s6 = ends[5][COUNTS.ordered - 1];
     const e6 = Math.min(m.step6End || Infinity, s6 + T.orderedRecall);
     const s7 = Math.max(e6, s2 + T.nameGap);
     const e7 = Math.min(m.step7End || Infinity, s7 + T.nameRecall);
-    return { s1, s2, s3, s4, s5, s6, e6, s7, e7 };
+    return { s1, s2, s3, s4, s5, s6, e6, s7, e7, ends };
   }
 
   function locate(attempt, now, T) {
     const t = timeline(attempt, T);
-    const study = (step, start, each, end) => {
-      const index = Math.max(0, Math.floor((now - start) / each));
-      return { step, kind: 'study', index, start, end, itemEnd: start + (index + 1) * each };
+    const study = (step, start, end) => {
+      const index = t.ends[step].findIndex(e => now < e);
+      return { step, kind: 'study', index, start, end, itemStart: index ? t.ends[step][index - 1] : start, itemEnd: t.ends[step][index] };
     };
-    if (now < t.s2) return study(1, t.s1, T.face, t.s2);
-    if (now < t.s3) return study(2, t.s2, T.word, t.s3);
+    if (now < t.s2) return study(1, t.s1, t.s2);
+    if (now < t.s3) return study(2, t.s2, t.s3);
     if (now < t.s4) return { step: 3, kind: 'arithmetic', start: t.s3, end: t.s4 };
     if (now < t.s5) return { step: 4, kind: 'recall', start: t.s4, end: t.s5 };
-    if (now < t.s6) return study(5, t.s5, T.orderedWord, t.s6);
+    if (now < t.s6) return study(5, t.s5, t.s6);
     if (now < t.e6) return { step: 6, kind: 'recall', start: t.s6, end: t.e6 };
     if (now < t.s7) return { step: 6.5, kind: 'arithmetic', start: t.e6, end: t.s7 };
     if (now < t.e7) return { step: 7, kind: 'recall', start: t.s7, end: t.e7 };
     return { step: 8, kind: 'over', start: t.e7, end: t.e7 };
+  }
+
+  // How long the person actually studied, and how many items they moved on from early.
+  function studied(attempt, T) {
+    const t = timeline(attempt, T), next = attempt.marks.next || {};
+    return {
+      seconds: Math.round((t.s2 - t.s1 + t.s3 - t.s2 + t.s6 - t.s5) / 1000),
+      early: Object.values(next).reduce((n, step) => n + Object.keys(step).length, 0)
+    };
   }
 
   function nextDay(attempt, T) {
@@ -99,9 +134,12 @@
   function drawItems(pools, never, avoid) {
     never = never || emptyUsed(); avoid = avoid || emptyUsed();
     const words = draw(pools.words, COUNTS.words + COUNTS.ordered, never.words, avoid.words);
-    const names = draw(pools.names, COUNTS.faces, never.names, avoid.names);
-    const faces = draw(pools.faces.map(f => f.id), COUNTS.faces, never.faces, avoid.faces);
-    const pairs = faces.map((face, i) => ({ face, name: names[i] }));
+    // Half women and half men, so that every name can go with a matching face.
+    const pairs = shuffle(['f', 'm'].flatMap(gender => {
+      const of = list => list.filter(x => x.gender === gender), half = COUNTS.faces / 2;
+      const names = draw(of(pools.names).map(n => n.name), half, never.names, avoid.names);
+      return draw(of(pools.faces).map(f => f.id), half, never.faces, avoid.faces).map((face, i) => ({ face, name: names[i] }));
+    }));
     let testOrder = shuffle(pairs.map((_, i) => i));
     while (testOrder.every((v, i) => v === i)) testOrder = shuffle(testOrder);
     return {
@@ -112,8 +150,14 @@
 
   /* ---------- scoring ---------- */
 
-  function normalize(s) { return String(s == null ? '' : s).normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase(); }
-  function splitWords(text) { return normalize(text).split(/[\s,;]+/).filter(Boolean); }
+  // Capitals, extra spaces and punctuation around an answer don't matter.
+  function normalize(s) {
+    return String(s == null ? '' : s).normalize('NFC').replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '').replace(/\s+/g, ' ').toLowerCase();
+  }
+  // List numbers ("1.", "2)") aren't answers.
+  function splitWords(text) {
+    return String(text == null ? '' : text).split(/[\s,;]+/).map(w => normalize(w.replace(/^\d+[.):]/, ''))).filter(w => w && !/^\d+$/.test(w));
+  }
 
   // True if one letter was changed, added or left out.
   function oneLetterOff(a, b) {
@@ -167,7 +211,7 @@
   }
 
   root.MemoryLab = Object.assign(root.MemoryLab || {}, {
-    PROTOCOL_VERSION, COUNTS, TIMES, DEMO_TIMES, timeline, locate, nextDay, randomInt, shuffle, draw,
+    PROTOCOL_VERSION, COUNTS, TIMES, DEMO_TIMES, PACES, timesFor, studied, timeline, locate, nextDay, randomInt, shuffle, draw,
     emptyUsed, usedBy, drawItems, normalize, splitWords, oneLetterOff, matches,
     scoreFree, scoreOrdered, scoreNames, percentChange
   });
